@@ -189,28 +189,39 @@ static inline Moments accumulate_moments_neon(const double *values, int64_t n,
   for (; i < n - 2; i += 2) {
     float64x2_t v_val = vld1q_f64(values + i);
 
-    uint64x2_t v_skip_mask = vdupq_n_u64(0);
+    uint64x2_t v_keep_mask = vdupq_n_u64(-1ULL);
+
     if (mask) {
-      uint64_t m0 = mask[i] ? 0xFFFFFFFFFFFFFFFFULL : 0;
-      uint64_t m1 = mask[i + 1] ? 0xFFFFFFFFFFFFFFFFULL : 0;
-      uint64x2_t v_mask_is_nonzero =
-          vcombine_u64(vcreate_u64(m0), vcreate_u64(m1));
+      uint8x8_t v_mask_bytes = vld1_u8(mask + i);
+      // Expand 2 bytes to 2x 64-bit.
+      // vmovl_u8 expands to 8x 16-bit.
+      // vget_low_u16 gets first 4x 16-bit.
+      // vmovl_u16 expands to 4x 32-bit.
+      // vmovl_u32 expands to 2x 64-bit.
+      uint16x8_t v_m16 = vmovl_u8(v_mask_bytes);
+      uint32x4_t v_m32 = vmovl_u16(vget_low_u16(v_m16));
+      uint64x2_t v_m64 = vmovl_u32(vget_low_u32(v_m32));
+
+      uint64x2_t v_mask_is_zero = vceqq_u64(v_m64, vdupq_n_u64(0));
       // replace val with NAN where mask is != 0.
-      v_val = vbslq_f64(v_mask_is_nonzero, v_nan, v_val);
+      v_val = vbslq_f64(v_mask_is_zero, v_val, v_nan);
+      v_keep_mask = v_mask_is_zero;
     }
 
     if (skipna) {
-      v_skip_mask = vmvnq_u64(vceqq_f64(v_val, v_val));
+      uint64x2_t v_is_not_nan = vceqq_f64(v_val, v_val);
+      v_keep_mask = vandq_u64(v_keep_mask, v_is_not_nan);
     }
+
     // Increment 1 where we do not skip
-    float64x2_t v_n_increment = vbslq_f64(v_skip_mask, v_zero, v_one);
+    float64x2_t v_n_increment = vbslq_f64(v_keep_mask, v_one, v_zero);
     v_n = vaddq_f64(v_n, v_n_increment);
     float64x2_t v_n_nonzero = vmaxq_f64(v_n, v_one);
 
     float64x2_t v_delta = vsubq_f64(v_val, v_mean);
 
     // replace delta with zero when skipping to don't update moments
-    v_delta = vbslq_f64(v_skip_mask, v_zero, v_delta);
+    v_delta = vbslq_f64(v_keep_mask, v_delta, v_zero);
     float64x2_t v_delta_n = vdivq_f64(v_delta, v_n_nonzero);
 
     float64x2_t v_delta_n2 = vmulq_f64(v_delta, v_delta_n);
