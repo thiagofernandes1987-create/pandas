@@ -192,12 +192,10 @@ static inline Moments accumulate_moments_neon(const double *values, int64_t n,
     uint64x2_t v_keep_mask = vdupq_n_u64(-1ULL);
 
     if (mask) {
-      uint8x8_t v_mask_bytes = vld1_u8(mask + i);
+      uint16_t m16;
+      memcpy(&m16, mask + i, sizeof(uint16_t));
+      uint8x8_t v_mask_bytes = vreinterpret_u8_u16(vdup_n_u16(m16));
       // Expand 2 bytes to 2x 64-bit.
-      // vmovl_u8 expands to 8x 16-bit.
-      // vget_low_u16 gets first 4x 16-bit.
-      // vmovl_u16 expands to 4x 32-bit.
-      // vmovl_u32 expands to 2x 64-bit.
       uint16x8_t v_m16 = vmovl_u8(v_mask_bytes);
       uint32x4_t v_m32 = vmovl_u16(vget_low_u16(v_m16));
       uint64x2_t v_m64 = vmovl_u32(vget_low_u32(v_m32));
@@ -205,7 +203,6 @@ static inline Moments accumulate_moments_neon(const double *values, int64_t n,
       uint64x2_t v_mask_is_zero = vceqq_u64(v_m64, vdupq_n_u64(0));
       // replace val with NAN where mask is != 0.
       v_val = vbslq_f64(v_mask_is_zero, v_val, v_nan);
-      v_keep_mask = v_mask_is_zero;
     }
 
     if (skipna) {
